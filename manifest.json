@@ -1,0 +1,17 @@
+{
+  "name": "SIMUTASI-PRO",
+  "short_name": "SIMUTASI",
+  "description": "Sistem Informasi Laporan Kinerja Bidang Mutasi & Promosi BKPSDM Provinsi Bali",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#12355B",
+  "orientation": "portrait-primary",
+  "lang": "id",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
