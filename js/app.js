@@ -83,7 +83,7 @@ function indexRows(k) {
 
 // ── Pemanggilan Server ────────────────────────────────────────
 const GAS_URL = () => (window.APP_CONFIG && APP_CONFIG.GAS_URL) || '';
-const READ_FN = /^(apiSync|apiResume|apiRiwayat|apiLog|apiAIHistory|apiCrmList|apiCrmInteraksi)$/;
+const READ_FN = /^(apiConfigPublik|apiSync|apiResume|apiRiwayat|apiLog|apiAIHistory|apiCrmList|apiCrmInteraksi)$/;
 const _inflight = {}; let _wEpoch = 0;
 function call(fn, ...args) {
   const u = GAS_URL();
@@ -361,10 +361,52 @@ function markRead(ids) {
 }
 
 // ── Autentikasi & Siklus Aplikasi ─────────────────────────────
+// ── Login Google (Google Identity Services) ──────────────────
+let _gisP = null, _gInit = '';
+function loadGIS() {
+  if (window.google && google.accounts && google.accounts.id) return Promise.resolve();
+  return _gisP || (_gisP = new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.defer = true;
+    sc.onload = res; sc.onerror = () => { _gisP = null; rej(new Error('Gagal memuat Google.')); }; document.head.appendChild(sc);
+  }));
+}
+async function onGoogleCred(resp) {
+  const err = $('#lgErr'), wrap = $('#lgGoogleWrap'); err.hidden = true;
+  if (!resp || !resp.credential) return;
+  wrap.classList.add('busy');
+  try {
+    const r = await call('apiLoginGoogle', resp.credential);
+    if (!r.success) { err.textContent = r.message; err.hidden = false; }
+    else {
+      S.token = r.data.token;
+      LS.set('sp_sess', { token: S.token, uid: r.data.boot.user.id, exp: Date.now() + ((r.data.boot.cfg.sessionMinutes || 120) * 60000) - 60000 });
+      applyPayload(r.data.boot);
+    }
+  } catch (e) { err.textContent = 'Tidak dapat terhubung ke server: ' + (e && e.message ? e.message : e); err.hidden = false; }
+  wrap.classList.remove('busy');
+}
+async function showGoogle(cid) {
+  const wrap = $('#lgGoogleWrap'); if (!wrap) return;
+  if (!cid) { wrap.hidden = true; return; }
+  try { await loadGIS(); } catch (e) { wrap.hidden = true; return; }
+  if (_gInit !== cid) { google.accounts.id.initialize({ client_id: cid, callback: onGoogleCred, auto_select: false, cancel_on_tap_outside: true }); _gInit = cid; }
+  const box = $('#lgGoogle'), w = Math.max(200, Math.min(360, ((box.parentNode.clientWidth || 320) | 0)));
+  box.innerHTML = '';
+  google.accounts.id.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', shape: 'rectangular', logo_alignment: 'left', width: w, locale: 'id' });
+  wrap.hidden = false;
+}
+async function initGoogle() {
+  const cached = LS.get('sp_gcid'); if (cached) showGoogle(cached);
+  try {
+    const r = await call('apiConfigPublik');
+    if (r && r.success) { const cid = r.data.googleClientId || ''; LS.set('sp_gcid', cid); if (cid !== cached) showGoogle(cid); }
+  } catch (e) { /* offline: pakai cache */ }
+}
 function showLogin(msg) {
   $('#boot').hidden = true; $('#appShell').hidden = true; $('#loginView').hidden = false;
   const e = $('#lgErr'); if (msg) { e.textContent = msg; e.hidden = false; } else e.hidden = true;
   const u = $('#lgUser'); if (u && !isMobile()) u.focus();
+  initGoogle();
 }
 function showApp() {
   S.ready = true;
@@ -403,6 +445,7 @@ async function doLogin(ev) {
   btn.disabled = false; btn.innerHTML = '<i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Masuk';
 }
 function resetClient() {
+  try { if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); } catch (e) { }
   const uidv = S.user && S.user.id;
   if (uidv) { LS.del('sp_cache_' + uidv); LS.del('sp_crm_' + uidv); }
   if (typeof CRM !== 'undefined') { CRM.d = null; CRM.sel.clear(); CRM.q = ''; CRM.seg = ''; CRM.wa = ''; CRM.tab = 'kontak'; }
@@ -1303,6 +1346,11 @@ function userResetPw(u) {
     try { const r = await api('apiUserResetPw', u.id); if (r.success) { adoptVer(r.v); pwShow('PIN Direset', u.email || u.nama, r.data.tempPw); } else toast(r.message, 'danger'); } catch (e) { toast('Gagal terhubung ke server.', 'danger'); }
   } });
 }
+function userGoogleLepas(u, el) {
+  confirmBox({ title: 'Lepas tautan Google?', msg: 'Tautan akun Google milik ' + u.nama + ' dilepas. Pada login Google berikutnya, akun Google mana pun dengan email terdaftar ini akan tertaut kembali.', okText: 'Lepas', danger: true, async onOk() {
+    try { const r = await api('apiUserGoogleLepas', u.id); if (r.success) { adoptVer(r.v); u.google = false; persist(); toast(r.message); VIEWS.users.update(el); } else toast(r.message, 'danger'); } catch (e) { toast('Gagal terhubung ke server.', 'danger'); }
+  } });
+}
 VIEWS.users = {
   title: () => 'Pengguna & Hak Akses',
   mount(el) {
@@ -1310,7 +1358,7 @@ VIEWS.users = {
     el.onclick = e => {
       const t = e.target.closest('[data-t]'); if (t) { S.ui.uTab = t.dataset.t; VIEWS.users.update(el); return; }
       const a = e.target.closest('[data-a]'); if (!a) return; const u = S.users.find(x => x.id === a.dataset.id);
-      if (a.dataset.a === 'add') userModal(); else if (a.dataset.a === 'edit') userModal(u); else if (a.dataset.a === 'reset') userResetPw(u);
+      if (a.dataset.a === 'add') userModal(); else if (a.dataset.a === 'edit') userModal(u); else if (a.dataset.a === 'reset') userResetPw(u); else if (a.dataset.a === 'glepas') userGoogleLepas(u, el);
       else if (a.dataset.a === 'psave') savePerms(el); else if (a.dataset.a === 'pdrop') { const tg = S.ui.pTarget; S.ui.permDraft = S.ui.permDraft.filter(r => r.USER_ID !== tg.slice(2)); VIEWS.users.update(el); }
       else if (a.dataset.a === 'csave') saveCfg(el);
     };
@@ -1333,7 +1381,7 @@ VIEWS.users = {
     let h = '<div class="ph"><div><h1 class="h1">Pengguna &amp; Hak Akses</h1><p class="sub">Kelola akun, hak akses, dan konfigurasi sistem</p></div></div><div class="card-s"><div class="tabs" role="tablist">' + tabs.map(t => '<button type="button" role="tab" class="tab' + (t[0] === tab ? ' on' : '') + '" data-t="' + t[0] + '" aria-selected="' + (t[0] === tab) + '">' + t[1] + '</button>').join('') + '</div>';
     if (tab === 'akun') {
       h += '<div class="card-h mb-2"><span class="muted">' + S.users.length + ' akun</span><button type="button" class="btn btn-accent btn-sm" data-a="add"><i class="bi bi-person-plus" aria-hidden="true"></i> Tambah Pengguna</button></div><div class="tbl-wrap"><table class="tbl tbl-sm"><thead><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Tim Kerja</th><th>Status</th><th class="c-act">Aksi</th></tr></thead><tbody>'
-        + S.users.map(u => '<tr><td>' + esc(u.nama) + '</td><td class="mono">' + (u.email ? esc(u.email) : '<span class="bdg bdg-warn">Email belum diisi</span>') + '</td><td><span class="bdg bdg-blue">' + esc(u.role) + '</span></td><td>' + esc(timName(u.timId) || '—') + '</td><td>' + (u.aktif ? '<span class="bdg bdg-ok">Aktif</span>' : '<span class="bdg bdg-slate">Nonaktif</span>') + '</td><td class="c-act"><button type="button" class="ib" data-a="edit" data-id="' + u.id + '" aria-label="Ubah ' + esc(u.nama) + '"><i class="bi bi-pencil" aria-hidden="true"></i></button><button type="button" class="ib" data-a="reset" data-id="' + u.id + '" aria-label="Reset PIN ' + esc(u.nama) + '"><i class="bi bi-key" aria-hidden="true"></i></button></td></tr>').join('') + '</tbody></table></div>';
+        + S.users.map(u => '<tr><td>' + esc(u.nama) + '</td><td class="mono">' + (u.email ? esc(u.email) : '<span class="bdg bdg-warn">Email belum diisi</span>') + (u.google ? ' <span class="bdg bdg-teal" title="Akun Google tertaut"><i class="bi bi-google" aria-hidden="true"></i> Google</span>' : '') + '</td><td><span class="bdg bdg-blue">' + esc(u.role) + '</span></td><td>' + esc(timName(u.timId) || '—') + '</td><td>' + (u.aktif ? '<span class="bdg bdg-ok">Aktif</span>' : '<span class="bdg bdg-slate">Nonaktif</span>') + '</td><td class="c-act"><button type="button" class="ib" data-a="edit" data-id="' + u.id + '" aria-label="Ubah ' + esc(u.nama) + '"><i class="bi bi-pencil" aria-hidden="true"></i></button><button type="button" class="ib" data-a="reset" data-id="' + u.id + '" aria-label="Reset PIN ' + esc(u.nama) + '"><i class="bi bi-key" aria-hidden="true"></i></button>' + (u.google ? '<button type="button" class="ib" data-a="glepas" data-id="' + u.id + '" aria-label="Lepas tautan Google ' + esc(u.nama) + '"><i class="bi bi-link-45deg" aria-hidden="true"></i></button>' : '') + '</td></tr>').join('') + '</tbody></table></div>';
     } else if (tab === 'akses') {
       if (!S.ui.permDraft) { S.ui.permDraft = JSON.parse(JSON.stringify(S.permRows || [])); S.ui.pTarget = 'r:' + ROLE.KABID; }
       const tg = S.ui.pTarget, isU = tg.indexOf('u:') === 0, role = isU ? (S.users.find(x => x.id === tg.slice(2)) || {}).role : tg.slice(2), L = PERM_LBL();
@@ -1347,6 +1395,7 @@ VIEWS.users = {
         + '<div class="col-12"><label class="lbl" for="c_l">URL logo (https, opsional)</label><input id="c_l" class="form-control" value="' + esc(c.logoUrl) + '" placeholder="https://…"></div>'
         + '<div class="col-md-6"><label class="lbl" for="c_r">Pengingat tenggat (hari sebelum)</label><input id="c_r" type="number" min="1" max="30" class="form-control" value="' + c.reminderDays + '"></div><div class="col-md-6"><label class="lbl" for="c_s">Batas waktu sesi (menit)</label><input id="c_s" type="number" min="10" max="360" class="form-control" value="' + c.sessionMinutes + '"></div>'
         + '<div class="col-md-6"><label class="lbl" for="c_m">Model AI (Gemini)</label><input id="c_m" class="form-control" value="' + esc(c.aiModel || '') + '"></div><div class="col-md-6"><label class="lbl" for="c_k">API key Gemini ' + (c.aiKeySet ? '<span class="bdg bdg-ok">tersimpan</span>' : '<span class="bdg bdg-slate">belum diatur</span>') + '</label><input id="c_k" type="password" class="form-control" autocomplete="new-password" placeholder="' + (c.aiKeySet ? 'Isi untuk mengganti; ketik __hapus__ untuk menghapus' : 'Tempel API key') + '"></div>'
+        + '<div class="col-12"><label class="lbl" for="c_g">Client ID Google (login "Masuk dengan Google") ' + (c.googleClientId ? '<span class="bdg bdg-ok">aktif</span>' : '<span class="bdg bdg-slate">nonaktif</span>') + '</label><input id="c_g" class="form-control" autocomplete="off" spellcheck="false" placeholder="1234567890-abc….apps.googleusercontent.com" value="' + esc(c.googleClientId || '') + '"><div class="note"><i class="bi bi-info-circle" aria-hidden="true"></i> Kosongkan untuk menonaktifkan. Di Google Cloud, daftarkan <i>Authorized JavaScript origin</i>: <code>' + esc(location.origin) + '</code> (tanpa nama repo). Hanya email yang sudah terdaftar yang bisa masuk.</div></div>'
         + '<div class="col-12"><span class="lbl">Sumber data yang boleh dikirim ke AI (agregat)</span><div class="chips">' + modKeys().concat(['penugasan']).map(k => '<label class="chk chk-c"><input type="checkbox" data-src="' + k + '"' + (src.indexOf(k) >= 0 ? ' checked' : '') + '> ' + esc(k === 'penugasan' ? 'Penugasan' : S.schema[k].title) + '</label>').join('') + '</div></div>'
         + '<div class="col-12"><button type="button" class="btn btn-accent" data-a="csave"><i class="bi bi-check2" aria-hidden="true"></i> Simpan Pengaturan</button></div></div>';
     }
@@ -1368,9 +1417,10 @@ async function savePerms(el) {
 async function saveCfg(el) {
   const g = id => $(id, el).value.trim(), o = { appName: g('#c_a'), instansi: g('#c_i'), logoUrl: g('#c_l'), reminderDays: g('#c_r'), sessionMinutes: g('#c_s'), aiModel: g('#c_m'), aiSources: $$('[data-src]:checked', el).map(c => c.dataset.src).join(',') };
   if (g('#c_k')) o.geminiKey = g('#c_k');
+  const gv = g('#c_g'); if (gv !== (S.cfg.googleClientId || '')) o.googleClientId = gv === '' ? '__hapus__' : gv;
   try {
     const r = await api('apiConfigSave', o);
-    if (r.success) { adoptVer(r.v); Object.assign(S.cfg, { appName: o.appName, instansi: o.instansi, logoUrl: o.logoUrl, reminderDays: +o.reminderDays, sessionMinutes: +o.sessionMinutes, aiModel: o.aiModel, aiSources: o.aiSources, aiKeySet: r.data.aiKeySet }); updateChrome(); persist(); toast('Pengaturan disimpan.'); VIEWS.users.update(el); }
+    if (r.success) { adoptVer(r.v); Object.assign(S.cfg, { appName: o.appName, instansi: o.instansi, logoUrl: o.logoUrl, reminderDays: +o.reminderDays, sessionMinutes: +o.sessionMinutes, aiModel: o.aiModel, aiSources: o.aiSources, aiKeySet: r.data.aiKeySet, googleClientId: r.data.googleClientId || '' }); LS.set('sp_gcid', r.data.googleClientId || ''); updateChrome(); persist(); toast('Pengaturan disimpan.'); VIEWS.users.update(el); }
     else toast(r.message, 'danger', 5000);
   } catch (e) { toast('Gagal terhubung ke server.', 'danger'); }
 }
