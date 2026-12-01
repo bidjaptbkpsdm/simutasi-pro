@@ -264,7 +264,7 @@ function navItems() {
 function buildNav() {
   const html = navItems().map(i => i.grp
     ? '<div class="nav-grp">' + esc(i.grp) + '</div>'
-    : '<a href="javascript:void(0)" class="nav-l" title="' + esc(i.label) + '" data-go="' + i.id + '"><i class="bi ' + i.icon + '" aria-hidden="true"></i><span>' + esc(i.label) + '</span>' + (i.badge ? '<b class="nb" data-bd="' + i.badge + '" hidden></b>' : '') + '</a>').join('');
+    : '<button type="button" class="nav-l" title="' + esc(i.label) + '" data-go="' + i.id + '"><i class="bi ' + i.icon + '" aria-hidden="true"></i><span>' + esc(i.label) + '</span>' + (i.badge ? '<b class="nb" data-bd="' + i.badge + '" hidden></b>' : '') + '</button>').join('');
   $('#navMain').innerHTML = html; $('#drawerNav').innerHTML = html;
   const bb = [['dashboard', 'bi-grid-1x2', 'Beranda'], ['#layanan', 'bi-collection', 'Layanan'], ['tugas', 'bi-clipboard2-check', 'Tugas'], ['notif', 'bi-bell', 'Notifikasi'], ['#menu', 'bi-list', 'Menu']];
   $('#bottomNav').innerHTML = bb.filter(b => b[0] !== 'tugas' || can('penugasan')).map(b => '<button type="button" class="bn" data-go="' + b[0] + '" aria-label="' + b[2] + '"><i class="bi ' + b[1] + '" aria-hidden="true"></i><span>' + b[2] + '</span>' + (b[0] === 'notif' ? '<b class="nb" data-bd="bdNotif" hidden></b>' : '') + (b[0] === 'tugas' ? '<b class="nb" data-bd="bdTugas" hidden></b>' : '') + '</button>').join('');
