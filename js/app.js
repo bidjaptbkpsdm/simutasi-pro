@@ -563,6 +563,9 @@ function lamaStr(iso) {
 const addYears = (iso, n) => (+iso.slice(0, 4) + n) + iso.slice(4);
 function applyJPT(r) { r.PROYEKSI_5_TAHUN = r.TMT_JABATAN_SAAT_INI ? addYears(r.TMT_JABATAN_SAAT_INI, 5) : ''; r.LAMANYA_DALAM_JABATAN_SAAT_INI = lamaStr(r.TMT_JABATAN_SAAT_INI); }
 const rowDate = (M, r) => (M.dk && r[M.dk]) || (r.DIBUAT || '').slice(0, 10);
+// Tanggal untuk Beranda & Laporan/Statistik: Pengangkatan JPT dihitung pada tahun TMT Jabatan Pertama Kali (modul Layanan tetap memakai rowDate)
+const DK_LAP = { pengangkatan_jpt: 'TMT_JABATAN_PERTAMA_KALI' };
+const repDate = (M, r, k) => (DK_LAP[k] && r[DK_LAP[k]]) || rowDate(M, r);
 const tidakSelesai = r => (r.JUMLAH_PESERTA === '' || r.JUMLAH_PESERTA == null || r.JUMLAH_SELESAI === '' || r.JUMLAH_SELESAI == null) ? '' : String((+r.JUMLAH_PESERTA || 0) - (+r.JUMLAH_SELESAI || 0));
 function dispVal(f, r) {
   if (f.t === 'auto' && f.k === 'JUMLAH_TIDAK_SELESAI') return tidakSelesai(r);
@@ -875,11 +878,11 @@ const dst = () => (S.ui.dash = S.ui.dash || { y: new Date().getFullYear(), m: ne
 const metric = (k, rows) => { const M = S.schema[k]; return M.cnt ? rows.reduce((s, r) => s + (+r[M.cnt] || 0), 0) : rows.length; };
 function periodRows(k, d) {
   const M = S.schema[k];
-  return S.data[k].filter(r => { if (d.tim && r.ID_TIM !== d.tim) return false; const dt = rowDate(M, r); if (+dt.slice(0, 4) !== d.y) return false; return !d.m || +dt.slice(5, 7) === d.m; });
+  return S.data[k].filter(r => { if (d.tim && r.ID_TIM !== d.tim) return false; const dt = repDate(M, r, k); if (+dt.slice(0, 4) !== d.y) return false; return !d.m || +dt.slice(5, 7) === d.m; });
 }
 function yearOptions() {
   const set = new Set([new Date().getFullYear()]);
-  modKeys().forEach(k => S.data[k].forEach(r => { const y = +rowDate(S.schema[k], r).slice(0, 4); if (y > 1990) set.add(y); }));
+  modKeys().forEach(k => S.data[k].forEach(r => { const y = +repDate(S.schema[k], r, k).slice(0, 4); if (y > 1990) set.add(y); }));
   return Array.from(set).sort((a, b) => b - a);
 }
 const kpi = (ic, tone, label, val, extra) => '<div class="kpi kpi-' + tone + '"><span class="kpi-ic"><i class="bi ' + ic + '" aria-hidden="true"></i></span><div><div class="kpi-l">' + esc(label) + '</div><div class="kpi-v">' + val + '</div>' + (extra ? '<div class="kpi-s">' + extra + '</div>' : '') + '</div></div>';
@@ -936,7 +939,7 @@ VIEWS.dashboard = {
     const labs = keys.map(k => S.schema[k].title);
     drawChart('chBar', { type: 'bar', data: { labels: labs, datasets: [{ label: 'Jumlah', data: keys.map(k => counts[k]), backgroundColor: keys.map((k, i) => PAL[i % PAL.length]), borderRadius: 6 }] }, options: { plugins: { legend: { display: false } }, indexAxis: isMobile() ? 'y' : 'x' } });
     if (tg.length) { const sc = TUGAS_STATUS.map(s => tg.filter(t => t.STATUS === s).length); drawChart('chDon', donutOpts(TUGAS_STATUS, sc, ['#94A3B8', '#2563EB', '#E8A33D', '#10B981', '#F43F5E'])); }
-    const mon = Array(12).fill(0); keys.forEach(k => periodRows(k, { y: d.y, m: 0, tim: d.tim }).forEach(r => { const m = +rowDate(S.schema[k], r).slice(5, 7) - 1; const M = S.schema[k]; if (m >= 0) mon[m] += M.cnt ? (+r[M.cnt] || 0) : 1; }));
+    const mon = Array(12).fill(0); keys.forEach(k => periodRows(k, { y: d.y, m: 0, tim: d.tim }).forEach(r => { const m = +repDate(S.schema[k], r, k).slice(5, 7) - 1; const M = S.schema[k]; if (m >= 0) mon[m] += M.cnt ? (+r[M.cnt] || 0) : 1; }));
     drawChart('chLine', { type: 'line', data: { labels: MON, datasets: [{ label: 'Total data', data: mon, borderColor: '#0E9AA7', backgroundColor: 'rgba(14,154,167,.15)', fill: true, tension: .3, pointRadius: 3 }] }, options: { plugins: { legend: { display: false } } } });
   }
 };
@@ -1139,7 +1142,7 @@ function repData() {
   const tot = {}, monthly = {}, jenis = {}, unit = {};
   keys.forEach(k => {
     const M = S.schema[k]; tot[k] = metric(k, periodRows(k, d));
-    const a = Array(12).fill(0); periodRows(k, { y: r.y, m: 0, tim: r.tim }).forEach(row => { const m = +rowDate(M, row).slice(5, 7) - 1; if (m >= 0) a[m] += M.cnt ? (+row[M.cnt] || 0) : 1; }); monthly[k] = a;
+    const a = Array(12).fill(0); periodRows(k, { y: r.y, m: 0, tim: r.tim }).forEach(row => { const m = +repDate(M, row, k).slice(5, 7) - 1; if (m >= 0) a[m] += M.cnt ? (+row[M.cnt] || 0) : 1; }); monthly[k] = a;
     if (['mutasi_internal', 'mutasi_masuk', 'mutasi_keluar'].indexOf(k) >= 0) periodRows(k, d).forEach(row => { const v = row[M.agg] || 'Tidak diisi'; jenis[v] = (jenis[v] || 0) + (M.cnt ? (+row[M.cnt] || 0) : 1); });
     if (M.uk) periodRows(k, d).forEach(row => { const u = row[M.uk] || 'Tidak diisi'; unit[u] = unit[u] || {}; unit[u][k] = (unit[u][k] || 0) + 1; });
   });
